@@ -322,13 +322,28 @@ export default function AssignmentBuilder() {
             Preview as Student
           </button>
 
-          <button
+          {/* <button
             type="button"
             onClick={handleFormSubmit}
             disabled={isLoading}
             className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-xs transition cursor-pointer disabled:opacity-50"
           >
             {isEditing ? 'Update & Assign' : 'Publish & Assign'}
+          </button> */}
+
+          <button
+            type="button"
+            onClick={handleFormSubmit}
+            disabled={isLoading || formSuccess}
+            className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {isLoading
+              ? 'Saving...'
+              : formSuccess
+              ? 'Published!'
+              : isEditing
+              ? 'Update & Assign'
+              : 'Publish & Assign'}
           </button>
         </div>
       </header>

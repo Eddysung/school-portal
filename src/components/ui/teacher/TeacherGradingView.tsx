@@ -123,6 +123,11 @@ function TeacherGradingContent() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'submitted' | 'missing' | 'graded'>('all');
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
 
+  // Tracks submissions whose score or feedback was edited since being published
+  const [dirtySubmissionIds, setDirtySubmissionIds] = useState<Set<string>>(
+    () => new Set()
+  );
+
   // Hydrate assignments, submissions, student directory, and teacher's assigned class
   useEffect(() => {
     try {
@@ -406,6 +411,14 @@ function TeacherGradingContent() {
 
   const currentSubmission = currentEntry?.submission ?? null;
 
+  const isCurrentDirty = currentSubmission
+    ? dirtySubmissionIds.has(currentSubmission.id)
+    : false;
+
+  const isPublishLocked =
+    !currentSubmission ||
+    (currentSubmission.status === 'graded' && !isCurrentDirty);
+
   const filteredRoster = useMemo(() => {
     const query = searchTerm.trim().toLowerCase();
     return classRoster.filter((entry) => {
@@ -475,8 +488,19 @@ function TeacherGradingContent() {
     );
   }, [currentSubmission]);
 
+  const markSubmissionDirty = (submissionId: string) => {
+    setDirtySubmissionIds((prev) => {
+      if (prev.has(submissionId)) return prev;
+      const next = new Set(prev);
+      next.add(submissionId);
+      return next;
+    });
+  };
+
   const handleBlockScoreChange = (blockId: string, rawVal: string) => {
     if (!currentSubmission) return;
+
+    markSubmissionDirty(currentSubmission.id);
 
     setSubmissions((prev) =>
       prev.map((sub) => {
@@ -511,6 +535,8 @@ function TeacherGradingContent() {
   const handleFeedbackChange = (val: string) => {
     if (!currentSubmission) return;
 
+    markSubmissionDirty(currentSubmission.id);
+
     setSubmissions((prev) =>
       prev.map((sub) =>
         sub.id === currentSubmission.id ? { ...sub, teacher_feedback: val } : sub
@@ -519,7 +545,7 @@ function TeacherGradingContent() {
   };
 
   const publishGrade = () => {
-    if (!currentSubmission || !currentEntry) return;
+    if (!currentSubmission || !currentEntry || isPublishLocked) return;
 
     setSubmissions((prev) =>
       prev.map((sub) =>
@@ -532,6 +558,12 @@ function TeacherGradingContent() {
           : sub
       )
     );
+
+    setDirtySubmissionIds((prev) => {
+      const next = new Set(prev);
+      next.delete(currentSubmission.id);
+      return next;
+    });
 
     alert(
       `Grade for ${currentEntry.displayName} (${totalCalculatedScore} / ${
@@ -687,8 +719,8 @@ function TeacherGradingContent() {
           <button
             type="button"
             onClick={publishGrade}
-            disabled={!currentSubmission}
-            className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold hover:bg-indigo-700 shadow-sm transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            disabled={isPublishLocked}
+            className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold hover:bg-indigo-700 shadow-sm transition cursor-pointer disabled:bg-slate-400 disabled:hover:bg-slate-400 disabled:cursor-not-allowed"
           >
             <Image
               src="/images/paperplane.png"
@@ -697,7 +729,11 @@ function TeacherGradingContent() {
               height={20}
               className="w-5 h-5"
             />
-            Publish & Release Grade
+            {currentSubmission?.status === 'graded' && !isCurrentDirty
+              ? 'Grade Published'
+              : currentSubmission?.status === 'graded'
+              ? 'Update Published Grade'
+              : 'Publish & Release Grade'}
           </button>
         </div>
       </header>

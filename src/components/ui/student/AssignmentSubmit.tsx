@@ -109,6 +109,8 @@ export default function AssignmentSubmit(): React.JSX.Element {
     canvasBlocks: [],
   });
 
+  const isLocked = isSubmitting || formSuccess;
+
   // Load existing data safely on client mount
   useEffect(() => {
     setIsLoading(true);
@@ -118,6 +120,8 @@ export default function AssignmentSubmit(): React.JSX.Element {
       ? JSON.parse(savedUserRaw)
       : null;
     setUser(parsedUser);
+
+    const currentStudentId = parsedUser?.id ?? 'unknown_student';
 
     const storedAssignment = localStorage.getItem(STORAGE_KEY);
     if (storedAssignment) {
@@ -141,7 +145,30 @@ export default function AssignmentSubmit(): React.JSX.Element {
             canvasBlocks: targetAssignment.canvasBlocks ?? [],
           });
 
-          setCanvasBlocks(targetAssignment.canvasBlocks ?? []);
+          // Check if this student has already submitted this assignment
+          const storedSubmissionsRaw = localStorage.getItem(
+            SUBMISSION_STORAGE_KEY
+          );
+          const parsedSubmissions: SubmissionFormData[] = storedSubmissionsRaw
+            ? JSON.parse(storedSubmissionsRaw)
+            : [];
+
+          const existingSubmission = parsedSubmissions.find(
+            (sub) =>
+              sub.assignment_id === id && sub.student_id === currentStudentId
+          );
+
+          if (existingSubmission) {
+            setFormSubData(existingSubmission);
+            setCanvasBlocks(
+              existingSubmission.canvasBlocks ??
+                targetAssignment.canvasBlocks ??
+                []
+            );
+            setFormSuccess(true);
+          } else {
+            setCanvasBlocks(targetAssignment.canvasBlocks ?? []);
+          }
         } else {
           alert('Assignment not found!');
           router.push('/teacher/assignments');
@@ -157,6 +184,7 @@ export default function AssignmentSubmit(): React.JSX.Element {
     blockId: string,
     newContent: string | File | null
   ): void => {
+    if (isLocked) return;
     setCanvasBlocks((prevBlocks) =>
       prevBlocks.map((block) =>
         block.id === blockId ? { ...block, content: newContent } : block
@@ -166,7 +194,7 @@ export default function AssignmentSubmit(): React.JSX.Element {
 
   // File capture input handler
   const handleFileChange = (blockId: string, file: File | undefined): void => {
-    if (!file) return;
+    if (isLocked || !file) return;
     handleBlockChange(blockId, file);
   };
 
@@ -178,6 +206,9 @@ export default function AssignmentSubmit(): React.JSX.Element {
 
   const handleFormSubmit = (e: React.FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
+
+    if (isLocked) return;
+
     setIsSubmitting(true);
 
     const mcBlocks = canvasBlocks.filter((b) => b.type === 'multiple-choice');
@@ -252,6 +283,20 @@ export default function AssignmentSubmit(): React.JSX.Element {
         </div>
 
         <div className="flex items-center gap-3">
+          {formSuccess && (
+            <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg">
+              Submitted{' '}
+              {formSubData.submitted_at
+                ? `on ${new Date(formSubData.submitted_at).toLocaleDateString('en-GB', {
+                    day: 'numeric',
+                    month: 'short',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}`
+                : ''}
+            </span>
+          )}
+
           <button
             type="button"
             onClick={() => window.print()}
@@ -352,12 +397,13 @@ export default function AssignmentSubmit(): React.JSX.Element {
                         <input
                           id={`input-${block.id}`}
                           type="text"
+                          disabled={isLocked}
                           value={typeof block.content === 'string' ? block.content : ''}
                           onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                             handleBlockChange(block.id, e.target.value)
                           }
                           placeholder={block.placeholder}
-                          className="w-full text-sm border border-slate-300 rounded-lg p-2 focus:ring-2 focus:ring-indigo-500 outline-none"
+                          className="w-full text-sm border border-slate-300 rounded-lg p-2 focus:ring-2 focus:ring-indigo-500 outline-none disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                         />
                       </div>
                     )}
@@ -374,12 +420,13 @@ export default function AssignmentSubmit(): React.JSX.Element {
                         <textarea
                           id={`textarea-${block.id}`}
                           rows={4}
+                          disabled={isLocked}
                           value={typeof block.content === 'string' ? block.content : ''}
                           onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                             handleBlockChange(block.id, e.target.value)
                           }
                           placeholder={block.placeholder}
-                          className="w-full text-sm border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-indigo-500 outline-none"
+                          className="w-full text-sm border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-indigo-500 outline-none disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                         />
                       </div>
                     )}
@@ -394,13 +441,17 @@ export default function AssignmentSubmit(): React.JSX.Element {
                           {block.options?.map((opt, oIdx) => (
                             <label
                               key={oIdx}
-                              className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer"
+                              className={`flex items-center gap-2 text-xs text-slate-600 ${
+                                isLocked ? 'cursor-not-allowed opacity-75' : 'cursor-pointer'
+                              }`}
                             >
                               <input
                                 type="radio"
                                 name={`mc-group-${block.id}`}
+                                disabled={isLocked}
                                 checked={block.selectedOptionIndex === oIdx}
-                                onChange={() =>
+                                onChange={() => {
+                                  if (isLocked) return;
                                   setCanvasBlocks((prev) =>
                                     prev.map((b) =>
                                       b.id === block.id
@@ -411,9 +462,9 @@ export default function AssignmentSubmit(): React.JSX.Element {
                                           }
                                         : b
                                     )
-                                  )
-                                }
-                                className="text-indigo-600 focus:ring-indigo-400"
+                                  );
+                                }}
+                                className="text-indigo-600 focus:ring-indigo-400 disabled:cursor-not-allowed"
                               />
                               {opt}
                             </label>
@@ -432,6 +483,7 @@ export default function AssignmentSubmit(): React.JSX.Element {
                         {/* Hidden HTML input file node hook */}
                         <input
                           type="file"
+                          disabled={isLocked}
                           ref={(el) => {
                             fileInputRefs.current[block.id] = el;
                           }}
@@ -442,11 +494,17 @@ export default function AssignmentSubmit(): React.JSX.Element {
                         />
 
                         <div
-                          onClick={() => fileInputRefs.current[block.id]?.click()}
-                          className={`border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition flex flex-col items-center justify-center ${
-                            block.content
-                              ? 'border-emerald-400 bg-emerald-50/20'
-                              : 'border-slate-300 hover:bg-slate-50'
+                          onClick={() => {
+                            if (!isLocked) {
+                              fileInputRefs.current[block.id]?.click();
+                            }
+                          }}
+                          className={`border-2 border-dashed rounded-xl p-6 text-center transition flex flex-col items-center justify-center ${
+                            isLocked
+                              ? 'cursor-not-allowed opacity-75 bg-slate-100 border-slate-300'
+                              : block.content
+                              ? 'border-emerald-400 bg-emerald-50/20 cursor-pointer'
+                              : 'border-slate-300 hover:bg-slate-50 cursor-pointer'
                           }`}
                         >
                           {block.content ? (
@@ -483,7 +541,9 @@ export default function AssignmentSubmit(): React.JSX.Element {
                                 height={32}
                               />
                               <span className="text-xs font-medium text-slate-600">
-                                Select files to upload
+                                {isLocked
+                                  ? 'No file uploaded'
+                                  : 'Select files to upload'}
                               </span>
                             </>
                           )}
@@ -502,10 +562,14 @@ export default function AssignmentSubmit(): React.JSX.Element {
                 <div className="pt-2">
                   <button
                     type="submit"
-                    disabled={isSubmitting}
-                    className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm py-2.5 px-4 rounded-lg transition disabled:bg-indigo-400 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer"
+                    disabled={isLocked}
+                    className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm py-2.5 px-4 rounded-lg transition disabled:bg-slate-400 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer"
                   >
-                    {isSubmitting ? 'Submitting Form Assets...' : 'Submit Entry'}
+                    {isSubmitting
+                      ? 'Submitting Form Assets...'
+                      : formSuccess
+                      ? 'Submitted'
+                      : 'Submit Entry'}
                   </button>
                 </div>
               </form>
