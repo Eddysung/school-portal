@@ -14,6 +14,7 @@ interface PortalUser {
 
 export type CanvasBlockType =
   | 'text'
+  | 'media'
   | 'short-answer'
   | 'rich-text'
   | 'multiple-choice'
@@ -29,6 +30,8 @@ export interface CanvasBlock {
   question?: string;
   content?: string | File | null;
   options?: string[];
+  correctOptionIndex?: number;
+  selectedOptionIndex?: number;
   [key: string]: unknown;
 }
 
@@ -97,8 +100,8 @@ export default function AssignmentSubmit(): React.JSX.Element {
     id: '',
     assignment_id: id,
     student_id: '',
-    point_earned: 100,
-    teacher_feedback: 'Example Assignment Instruction',
+    point_earned: 0,
+    teacher_feedback: '',
     status: 'pending',
     submitted_at: '',
     points: 100,
@@ -177,13 +180,32 @@ export default function AssignmentSubmit(): React.JSX.Element {
     e.preventDefault();
     setIsSubmitting(true);
 
+    const mcBlocks = canvasBlocks.filter((b) => b.type === 'multiple-choice');
+    const hasManualBlocks = canvasBlocks.some((b) =>
+      ['short-answer', 'rich-text', 'upload'].includes(b.type)
+    );
+
+    let autoEarnedPoints = 0;
+    if (mcBlocks.length > 0 && !hasManualBlocks) {
+      const pointsPerQuestion = formData.points / mcBlocks.length;
+      mcBlocks.forEach((b) => {
+        if (
+          b.correctOptionIndex !== undefined &&
+          b.selectedOptionIndex === b.correctOptionIndex
+        ) {
+          autoEarnedPoints += pointsPerQuestion;
+        }
+      });
+    }
+
     const now = new Date().toISOString();
     const submissionRecord: SubmissionFormData = {
       ...formSubData,
       id: formSubData.id || `sub_${Date.now()}`,
       assignment_id: formData.id,
       student_id: user?.id ?? 'unknown_student',
-      status: 'submitted',
+      point_earned: Math.round(autoEarnedPoints),
+      status: !hasManualBlocks && mcBlocks.length > 0 ? 'graded' : 'submitted',
       submitted_at: now,
       created_at: formSubData.created_at || now,
       points: formData.points,
@@ -304,6 +326,20 @@ export default function AssignmentSubmit(): React.JSX.Element {
                       </p>
                     )}
 
+                    {/* Media Block */}
+                    {block.type === 'media' &&
+                      typeof block.content === 'string' &&
+                      block.content && (
+                        <div className="rounded-xl overflow-hidden border border-slate-200">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={block.content}
+                            alt="Embedded assignment media"
+                            className="max-h-80 w-full object-contain bg-slate-50"
+                          />
+                        </div>
+                      )}
+
                     {/* Short Answer Block */}
                     {block.type === 'short-answer' && (
                       <div>
@@ -311,7 +347,7 @@ export default function AssignmentSubmit(): React.JSX.Element {
                           htmlFor={`input-${block.id}`}
                           className="block text-xs font-semibold text-slate-700 mb-1"
                         >
-                          {block.label}
+                          {block.question || block.label}
                         </label>
                         <input
                           id={`input-${block.id}`}
@@ -333,7 +369,7 @@ export default function AssignmentSubmit(): React.JSX.Element {
                           htmlFor={`textarea-${block.id}`}
                           className="block text-xs font-semibold text-slate-700 mb-1"
                         >
-                          {block.label}
+                          {block.question || block.label}
                         </label>
                         <textarea
                           id={`textarea-${block.id}`}
@@ -363,8 +399,20 @@ export default function AssignmentSubmit(): React.JSX.Element {
                               <input
                                 type="radio"
                                 name={`mc-group-${block.id}`}
-                                checked={block.content === opt}
-                                onChange={() => handleBlockChange(block.id, opt)}
+                                checked={block.selectedOptionIndex === oIdx}
+                                onChange={() =>
+                                  setCanvasBlocks((prev) =>
+                                    prev.map((b) =>
+                                      b.id === block.id
+                                        ? {
+                                            ...b,
+                                            content: opt,
+                                            selectedOptionIndex: oIdx,
+                                          }
+                                        : b
+                                    )
+                                  )
+                                }
                                 className="text-indigo-600 focus:ring-indigo-400"
                               />
                               {opt}
@@ -378,7 +426,7 @@ export default function AssignmentSubmit(): React.JSX.Element {
                     {block.type === 'upload' && (
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          {block.label}
+                          {block.question || block.label}
                         </label>
 
                         {/* Hidden HTML input file node hook */}

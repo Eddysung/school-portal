@@ -2,9 +2,17 @@
 
 import React, { useState, useEffect } from 'react';
 import Image from 'next/image';
-import { useRouter, useParams, useSearchParams } from 'next/navigation';
+import { useRouter, useParams } from 'next/navigation';
 
 // --- TypeScript Interfaces ---
+interface PortalUser {
+  id?: string | number;
+  studentId?: string;
+  firstName?: string;
+  lastName?: string;
+  [key: string]: unknown;
+}
+
 interface AssignmentItem {
   id: string;
   subject_id?: string;
@@ -16,6 +24,16 @@ interface AssignmentItem {
   [key: string]: unknown;
 }
 
+interface SubmissionRecord {
+  id: string;
+  assignment_id: string;
+  student_id: string;
+  point_earned: number;
+  status: 'pending' | 'submitted' | 'graded' | string;
+  submitted_at?: string;
+  points?: number;
+}
+
 interface SubjectItem {
   id: string;
   subject_name: string;
@@ -25,23 +43,25 @@ interface SubjectItem {
 
 const STORAGE_KEY = '@teacher_assignment_v1_data';
 const SUBJECT_STORAGE_KEY = '@subject_v1_data';
+const SUBMISSION_STORAGE_KEY = '@student_submission_v1_data';
+const PORTAL_USER_KEY = 'portal_user';
 
 export default function StudentAssignmentsRoster(): React.JSX.Element {
   const router = useRouter();
   const params = useParams<{ id: string }>();
   const id = params?.id ?? '';
-  const searchParams = useSearchParams();
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   // Filtering / Search States
   const [searchTerm, setSearchTerm] = useState<string>('');
-  const [filter, setFilter] = useState<'All' | 'Overdue' | string>('All');
+  const [filter, setFilter] = useState<'All' | 'Overdue' | 'Submitted' | 'Graded' | string>('All');
 
   const [assignments, setAssignments] = useState<AssignmentItem[]>([]);
-  const [subjects, setSubjects] = useState<SubjectItem[]>([]);
+  const [submissions, setSubmissions] = useState<SubmissionRecord[]>([]);
+  const [user, setUser] = useState<PortalUser | null>(null);
 
-  // Manual Form States
+  // Subject Header State
   const [formData, setFormData] = useState<SubjectItem>({
     id: '',
     subject_name: '',
@@ -52,63 +72,104 @@ export default function StudentAssignmentsRoster(): React.JSX.Element {
   // Load existing data from localStorage on component mount
   useEffect(() => {
     setIsLoading(true);
-    const storedAssignment = localStorage.getItem(STORAGE_KEY);
-    const storedSubjects = localStorage.getItem(SUBJECT_STORAGE_KEY);
-
-    if (storedAssignment) {
-      const parsedAssignment: AssignmentItem[] = JSON.parse(storedAssignment);
-      setAssignments(parsedAssignment);
-    }
-
-    if (storedSubjects) {
-      const parsedSubjects: SubjectItem[] = JSON.parse(storedSubjects);
-      const targetSubject = parsedSubjects.find((u) => u?.id === id);
-
-      if (targetSubject) {
-        setFormData({
-          id: targetSubject.id ?? '',
-          subject_name: targetSubject.subject_name ?? '',
-          subject_code: targetSubject.subject_code ?? '',
-          description: targetSubject.description ?? '',
-        });
+    try {
+      const savedUserRaw = localStorage.getItem(PORTAL_USER_KEY);
+      if (savedUserRaw) {
+        setUser(JSON.parse(savedUserRaw));
       }
-      setSubjects(parsedSubjects);
-    }
 
-    setIsLoading(false);
+      const storedAssignment = localStorage.getItem(STORAGE_KEY);
+      if (storedAssignment) {
+        const parsedAssignment: AssignmentItem[] = JSON.parse(storedAssignment);
+        setAssignments(Array.isArray(parsedAssignment) ? parsedAssignment : []);
+      }
+
+      const storedSubmissions = localStorage.getItem(SUBMISSION_STORAGE_KEY);
+      if (storedSubmissions) {
+        const parsedSubmissions: SubmissionRecord[] = JSON.parse(storedSubmissions);
+        setSubmissions(Array.isArray(parsedSubmissions) ? parsedSubmissions : []);
+      }
+
+      const storedSubjects = localStorage.getItem(SUBJECT_STORAGE_KEY);
+      if (storedSubjects) {
+        const parsedSubjects: SubjectItem[] = JSON.parse(storedSubjects);
+        const targetSubject = parsedSubjects.find((u) => u?.id === id);
+
+        if (targetSubject) {
+          setFormData({
+            id: targetSubject.id ?? '',
+            subject_name: targetSubject.subject_name ?? '',
+            subject_code: targetSubject.subject_code ?? '',
+            description: targetSubject.description ?? '',
+          });
+        }
+      }
+    } catch (error) {
+      console.error('Failed to load assignments roster:', error);
+    } finally {
+      setIsLoading(false);
+    }
   }, [id]);
 
-  // Helper to check if an assignment is overdue
+  // Match the logged-in student's submission for a given assignment
+  const getStudentSubmission = (assignmentId: string): SubmissionRecord | undefined => {
+    if (!user) return undefined;
+    const studentIdentifiers = [
+      user.id !== undefined ? String(user.id) : '',
+      user.studentId ? String(user.studentId) : '',
+    ].filter(Boolean);
+
+    return submissions.find(
+      (s) =>
+        s.assignment_id === assignmentId &&
+        studentIdentifiers.includes(String(s.student_id))
+    );
+  };
+
+  // Helper to check if an unsubmitted assignment is overdue
   const isOverdue = (dueDate: string): boolean => {
     if (!dueDate) return false;
     return new Date(dueDate) < new Date();
   };
 
-  // Filter Handler Processing Matrix
-  const filteredAssignments = assignments.filter((assignment) => {
-    const matchesAssignment =
-      assignment?.subject_id?.toLowerCase() === id.toLowerCase();
-
-    const matchesSearch =
-      (assignment?.title || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (assignment?.instructions || '').toLowerCase().includes(searchTerm.toLowerCase());
-
-    if (filter === 'All') return matchesSearch && matchesAssignment;
-    if (filter === 'Overdue') {
-      return matchesSearch && matchesAssignment && isOverdue(assignment?.due_date);
-    }
-
-    return matchesSearch && matchesAssignment;
-  });
-
-  // Count summaries scoped to the current subject
+  // Assignments scoped to the current subject
   const subjectAssignments = assignments.filter(
     (a) => a?.subject_id?.toLowerCase() === id.toLowerCase()
   );
 
+  // Filter Handler Processing Matrix
+  const filteredAssignments = subjectAssignments.filter((assignment) => {
+    const matchesSearch =
+      (assignment?.title || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (assignment?.instructions || '').toLowerCase().includes(searchTerm.toLowerCase());
+
+    if (!matchesSearch) return false;
+
+    const submission = getStudentSubmission(assignment.id);
+
+    if (filter === 'Overdue') {
+      return !submission && isOverdue(assignment?.due_date);
+    }
+    if (filter === 'Submitted') {
+      return Boolean(submission);
+    }
+    if (filter === 'Graded') {
+      return submission?.status === 'graded';
+    }
+
+    return true;
+  });
+
+  // Count summaries scoped to the current subject
   const counts = {
     All: subjectAssignments.length,
-    Overdue: subjectAssignments.filter((a) => isOverdue(a.due_date)).length,
+    Overdue: subjectAssignments.filter(
+      (a) => !getStudentSubmission(a.id) && isOverdue(a.due_date)
+    ).length,
+    Submitted: subjectAssignments.filter((a) => Boolean(getStudentSubmission(a.id))).length,
+    Graded: subjectAssignments.filter(
+      (a) => getStudentSubmission(a.id)?.status === 'graded'
+    ).length,
   };
 
   return (
@@ -131,8 +192,6 @@ export default function StudentAssignmentsRoster(): React.JSX.Element {
             </div>
           </div>
         </div>
-
-        <div className="flex flex-row"></div>
       </div>
 
       {/* FILTER & CONTROL PANEL TOOLBAR */}
@@ -158,13 +217,25 @@ export default function StudentAssignmentsRoster(): React.JSX.Element {
         </div>
 
         {/* Status Metrics Cards */}
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full md:w-auto">
           {[
             {
               label: 'All Tasks',
               count: counts.All,
               color: 'border-gray-200 bg-white text-gray-700',
               type: 'All',
+            },
+            {
+              label: 'Submitted',
+              count: counts.Submitted,
+              color: 'border-indigo-100 bg-indigo-50/50 text-indigo-700',
+              type: 'Submitted',
+            },
+            {
+              label: 'Graded',
+              count: counts.Graded,
+              color: 'border-emerald-100 bg-emerald-50/50 text-emerald-700',
+              type: 'Graded',
             },
             {
               label: 'Overdue',
@@ -177,7 +248,7 @@ export default function StudentAssignmentsRoster(): React.JSX.Element {
               type="button"
               key={card.label}
               onClick={() => setFilter(card.type)}
-              className={`p-2 border rounded-2xl text-left transition-all duration-200 ${
+              className={`px-3 py-2 border rounded-2xl text-left transition-all duration-200 cursor-pointer ${
                 card.color
               } ${
                 filter === card.type
@@ -185,21 +256,32 @@ export default function StudentAssignmentsRoster(): React.JSX.Element {
                   : 'hover:shadow-md'
               }`}
             >
-              <span className="text-sm font-medium block opacity-80">
+              <span className="text-xs font-medium block opacity-80">
                 {card.label}
               </span>
-              <span className="text-lg font-bold mt-1 block">{card.count}</span>
+              <span className="text-lg font-bold mt-0.5 block">{card.count}</span>
             </button>
           ))}
         </div>
       </div>
 
-      {/* CORE SPREADSHEET TABLE GRID CONTAINER */}
+      {/* CORE ASSIGNMENT LIST CONTAINER */}
       <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden flex flex-col">
-        {filteredAssignments.length > 0 ? (
+        {isLoading ? (
+          <div className="p-12 text-center text-slate-400 text-xs font-medium">
+            Loading assignments...
+          </div>
+        ) : filteredAssignments.length > 0 ? (
           <div className="divide-y divide-gray-100">
             {filteredAssignments.map((assignment) => {
-              const overdue = isOverdue(assignment.due_date);
+              const submission = getStudentSubmission(assignment.id);
+              const isGraded = submission?.status === 'graded';
+              const isSubmitted = Boolean(submission);
+              const overdue = !isSubmitted && isOverdue(assignment.due_date);
+
+              const targetRoute = isSubmitted
+                ? `/student/view-assignment/${assignment.id}`
+                : `/student/submit-assignment/${assignment.id}`;
 
               return (
                 <div
@@ -208,7 +290,15 @@ export default function StudentAssignmentsRoster(): React.JSX.Element {
                 >
                   <div className="flex items-start gap-4">
                     {/* Subject Icon Anchor */}
-                    <div className="p-3 bg-blue-50 text-blue-600 rounded-xl hidden sm:block shrink-0">
+                    <div
+                      className={`p-3 rounded-xl hidden sm:block shrink-0 ${
+                        isGraded
+                          ? 'bg-emerald-50 text-emerald-600'
+                          : isSubmitted
+                          ? 'bg-indigo-50 text-indigo-600'
+                          : 'bg-blue-50 text-blue-600'
+                      }`}
+                    >
                       <Image
                         className="w-6 h-6"
                         src="/images/bookopen.png"
@@ -221,14 +311,24 @@ export default function StudentAssignmentsRoster(): React.JSX.Element {
                     {/* Assignment Context */}
                     <button
                       type="button"
-                      onClick={() => {
-                        router.push(`/student/submit-assignment/${assignment?.id}`);
-                      }}
+                      onClick={() => router.push(targetRoute)}
                       className="text-left"
                     >
-                      <h3 className="text-lg font-semibold text-gray-900 mt-1 hover:text-blue-600 transition cursor-pointer">
-                        {assignment.title}
-                      </h3>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-lg font-semibold text-gray-900 mt-1 hover:text-blue-600 transition cursor-pointer">
+                          {assignment.title}
+                        </h3>
+                        {isGraded && (
+                          <span className="mt-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">
+                            Graded • {submission?.point_earned}/{assignment.points} pts
+                          </span>
+                        )}
+                        {isSubmitted && !isGraded && (
+                          <span className="mt-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-700">
+                            Submitted
+                          </span>
+                        )}
+                      </div>
 
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-sm text-gray-500">
                         <span className="flex items-center gap-1.5">
@@ -240,12 +340,14 @@ export default function StudentAssignmentsRoster(): React.JSX.Element {
                             height={16}
                           />
                           Due:{' '}
-                          {new Date(assignment.due_date).toLocaleDateString('en-GB', {
-                            day: 'numeric',
-                            month: 'short',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
+                          {assignment.due_date
+                            ? new Date(assignment.due_date).toLocaleDateString('en-GB', {
+                                day: 'numeric',
+                                month: 'short',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })
+                            : 'No due date'}
                         </span>
                       </div>
                     </button>
@@ -254,15 +356,39 @@ export default function StudentAssignmentsRoster(): React.JSX.Element {
                   {/* Status Actions / Grade Values */}
                   <div className="flex items-center justify-between sm:justify-end gap-6 border-t sm:border-t-0 pt-3 sm:pt-0 border-gray-100">
                     <div className="text-right hidden sm:block">
-                      <span className="text-xs text-gray-400 block">Points</span>
+                      <span className="text-xs text-gray-400 block">
+                        {isGraded ? 'Score' : 'Points'}
+                      </span>
                       <span className="text-sm font-semibold text-gray-700">
-                        {assignment.points} Points
+                        {isGraded
+                          ? `${submission?.point_earned} / ${assignment.points} pts`
+                          : `${assignment.points} Points`}
                       </span>
                     </div>
 
-                    {/* Pill Badge Elements */}
+                    {/* Conditional Action Buttons */}
                     <div>
-                      {overdue ? (
+                      {isGraded ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            router.push(`/student/view-assignment/${assignment.id}`)
+                          }
+                          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-xl transition shadow-sm hover:shadow cursor-pointer"
+                        >
+                          View Results
+                        </button>
+                      ) : isSubmitted ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            router.push(`/student/view-assignment/${assignment.id}`)
+                          }
+                          className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-xl transition shadow-sm hover:shadow cursor-pointer"
+                        >
+                          View Submission
+                        </button>
+                      ) : overdue ? (
                         <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold bg-red-100 text-red-700">
                           <Image
                             className="w-3.5 h-3.5"
@@ -276,10 +402,10 @@ export default function StudentAssignmentsRoster(): React.JSX.Element {
                       ) : (
                         <button
                           type="button"
-                          onClick={() => {
-                            router.push(`/student/submit-assignment/${assignment?.id}`);
-                          }}
-                          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-xl transition shadow-sm hover:shadow"
+                          onClick={() =>
+                            router.push(`/student/submit-assignment/${assignment.id}`)
+                          }
+                          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-xl transition shadow-sm hover:shadow cursor-pointer"
                         >
                           Submit Task
                         </button>

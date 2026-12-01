@@ -33,6 +33,7 @@ export interface CanvasBlock {
   placeholder: string;
   question?: string;
   options?: string[];
+  correctOptionIndex?: number;
 }
 
 export interface AssignmentItem {
@@ -151,6 +152,19 @@ export default function AssignmentBuilder() {
       return;
     }
 
+    const unansweredMc = canvasBlocks.find(
+      (b) => b.type === 'multiple-choice' && b.correctOptionIndex === undefined
+    );
+
+    if (unansweredMc) {
+      alert(
+        `Please select a correct answer for "${
+          unansweredMc.question || 'Multiple Choice'
+        }" before publishing.`
+      );
+      return;
+    }
+
     setIsLoading(true);
 
     const date = new Date();
@@ -201,12 +215,16 @@ export default function AssignmentBuilder() {
       label: template.label,
       content: '',
       placeholder: `Enter student response for ${template.label.toLowerCase()}...`,
+      ...(template.group === 'interactive' && {
+        question: template.question || '',
+      }),
       ...(template.type === 'multiple-choice' && {
         question: template.question || 'New Question Pool',
         options:
           template.options && template.options.length > 0
             ? template.options
             : ['Option 1', 'Option 2'],
+        correctOptionIndex: undefined,
       }),
     };
     setCanvasBlocks((prevBlocks) => [...prevBlocks, newBlock]);
@@ -473,17 +491,47 @@ export default function AssignmentBuilder() {
                   )}
 
                   {block.type === 'short-answer' && (
-                    <input
-                      type="text"
-                      disabled
-                      placeholder="Student single-line short response box..."
-                      className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-slate-400"
-                    />
+                    <div className="space-y-2">
+                      <input
+                        type="text"
+                        value={block.question || ''}
+                        onChange={(e) =>
+                          setCanvasBlocks((prev) =>
+                            prev.map((b, i) =>
+                              i === index ? { ...b, question: e.target.value } : b
+                            )
+                          )
+                        }
+                        placeholder="Enter short answer question..."
+                        className="w-full text-sm font-semibold text-slate-800 border-b border-transparent hover:border-slate-300 focus:border-indigo-500 outline-none pb-0.5"
+                      />
+                      <input
+                        type="text"
+                        disabled
+                        placeholder="Student single-line short response box..."
+                        className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-slate-400"
+                      />
+                    </div>
                   )}
 
                   {block.type === 'rich-text' && (
-                    <div className="w-full h-24 bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-400">
-                      Dynamic expandable responsive student writing space field canvas...
+                    <div className="space-y-2">
+                      <input
+                        type="text"
+                        value={block.question || ''}
+                        onChange={(e) =>
+                          setCanvasBlocks((prev) =>
+                            prev.map((b, i) =>
+                              i === index ? { ...b, question: e.target.value } : b
+                            )
+                          )
+                        }
+                        placeholder="Enter long answer / essay question..."
+                        className="w-full text-sm font-semibold text-slate-800 border-b border-transparent hover:border-slate-300 focus:border-indigo-500 outline-none pb-0.5"
+                      />
+                      <div className="w-full h-24 bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-400">
+                        Dynamic expandable responsive student writing space field canvas...
+                      </div>
                     </div>
                   )}
 
@@ -504,54 +552,89 @@ export default function AssignmentBuilder() {
                       />
 
                       <div className="space-y-1.5 pl-2">
-                        {block.options?.map((opt, oIdx) => (
-                          <div key={oIdx} className="flex items-center gap-2 group/opt">
-                            <span className="w-3.5 h-3.5 rounded-full border border-slate-300 inline-block shrink-0" />
-                            <input
-                              type="text"
-                              value={opt}
-                              onChange={(e) =>
-                                setCanvasBlocks((prev) =>
-                                  prev.map((b, i) =>
-                                    i === index
-                                      ? {
-                                          ...b,
-                                          options: b.options?.map((o, idx) =>
-                                            idx === oIdx ? e.target.value : o
-                                          ),
-                                        }
-                                      : b
+                        {block.options?.map((opt, oIdx) => {
+                          const isCorrect = block.correctOptionIndex === oIdx;
+                          return (
+                            <div
+                              key={oIdx}
+                              className={`flex items-center gap-2 group/opt px-2 py-1 rounded-lg transition ${
+                                isCorrect ? 'bg-emerald-50 border border-emerald-200' : ''
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name={`correct-${block.id}`}
+                                checked={isCorrect}
+                                onChange={() =>
+                                  setCanvasBlocks((prev) =>
+                                    prev.map((b, i) =>
+                                      i === index ? { ...b, correctOptionIndex: oIdx } : b
+                                    )
                                   )
-                                )
-                              }
-                              className="flex-1 text-xs text-slate-600 border-b border-transparent hover:border-slate-200 focus:border-indigo-400 outline-none py-0.5"
-                              placeholder={`Option ${oIdx + 1}`}
-                            />
-                            {(block.options?.length ?? 0) > 1 && (
-                              <button
-                                type="button"
-                                onClick={() =>
+                                }
+                                title="Mark as correct answer"
+                                className="accent-emerald-600 cursor-pointer shrink-0"
+                              />
+                              <input
+                                type="text"
+                                value={opt}
+                                onChange={(e) =>
                                   setCanvasBlocks((prev) =>
                                     prev.map((b, i) =>
                                       i === index
                                         ? {
                                             ...b,
-                                            options: b.options?.filter(
-                                              (_, idx) => idx !== oIdx
+                                            options: b.options?.map((o, idx) =>
+                                              idx === oIdx ? e.target.value : o
                                             ),
                                           }
                                         : b
                                     )
                                   )
                                 }
-                                className="opacity-0 group-hover/opt:opacity-100 text-slate-400 hover:text-rose-500 transition-opacity text-xs px-1 cursor-pointer"
-                                title="Delete option"
-                              >
-                                ✕
-                              </button>
-                            )}
-                          </div>
-                        ))}
+                                className="flex-1 text-xs text-slate-700 bg-transparent border-b border-transparent hover:border-slate-200 focus:border-indigo-400 outline-none py-0.5"
+                                placeholder={`Option ${oIdx + 1}`}
+                              />
+                              {isCorrect && (
+                                <span className="text-[10px] font-bold uppercase text-emerald-600">
+                                  Correct
+                                </span>
+                              )}
+                              {(block.options?.length ?? 0) > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCanvasBlocks((prev) =>
+                                      prev.map((b, i) => {
+                                        if (i !== index) return b;
+                                        const filteredOptions = b.options?.filter(
+                                          (_, idx) => idx !== oIdx
+                                        );
+                                        let nextCorrectIndex = b.correctOptionIndex;
+                                        if (nextCorrectIndex !== undefined) {
+                                          if (nextCorrectIndex === oIdx) {
+                                            nextCorrectIndex = undefined;
+                                          } else if (nextCorrectIndex > oIdx) {
+                                            nextCorrectIndex -= 1;
+                                          }
+                                        }
+                                        return {
+                                          ...b,
+                                          options: filteredOptions,
+                                          correctOptionIndex: nextCorrectIndex,
+                                        };
+                                      })
+                                    )
+                                  }
+                                  className="opacity-0 group-hover/opt:opacity-100 text-slate-400 hover:text-rose-500 transition-opacity text-xs px-1 cursor-pointer"
+                                  title="Delete option"
+                                >
+                                  ✕
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
 
                       <button
@@ -579,8 +662,23 @@ export default function AssignmentBuilder() {
                   )}
 
                   {block.type === 'upload' && (
-                    <div className="border-2 border-dashed border-slate-200 rounded-lg p-6 text-center text-xs text-slate-400 bg-slate-50">
-                      Drag & drop student attachments / image uploads here
+                    <div className="space-y-2">
+                      <input
+                        type="text"
+                        value={block.question || ''}
+                        onChange={(e) =>
+                          setCanvasBlocks((prev) =>
+                            prev.map((b, i) =>
+                              i === index ? { ...b, question: e.target.value } : b
+                            )
+                          )
+                        }
+                        placeholder="Enter file upload prompt (e.g., Upload your lab report PDF)..."
+                        className="w-full text-sm font-semibold text-slate-800 border-b border-transparent hover:border-slate-300 focus:border-indigo-500 outline-none pb-0.5"
+                      />
+                      <div className="border-2 border-dashed border-slate-200 rounded-lg p-6 text-center text-xs text-slate-400 bg-slate-50">
+                        Drag & drop student attachments / image uploads here
+                      </div>
                     </div>
                   )}
 
@@ -707,7 +805,7 @@ export default function AssignmentBuilder() {
                     {block.type === 'short-answer' && (
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          {block.label}
+                          {block.question || block.label}
                         </label>
                         <input
                           type="text"
@@ -720,7 +818,7 @@ export default function AssignmentBuilder() {
                     {block.type === 'rich-text' && (
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          {block.label}
+                          {block.question || block.label}
                         </label>
                         <textarea
                           rows={4}
@@ -756,7 +854,7 @@ export default function AssignmentBuilder() {
                     {block.type === 'upload' && (
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          {block.label}
+                          {block.question || block.label}
                         </label>
                         <div className="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center">
                           <span className="text-xs font-semibold text-indigo-600">
