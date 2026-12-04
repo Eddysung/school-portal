@@ -13,7 +13,6 @@ export default function PublicLayout({
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    // 2. Loader timer
     const timer = setTimeout(() => {
       setIsLoading(false);
     }, 3000);
@@ -22,22 +21,21 @@ export default function PublicLayout({
   }, []);
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      {isLoading ? (
-        <LogoSpinner message="Fetching..." />
-      ) : (
-        <>
-          {/* Pass user to Navbar if your Navbar shows Login vs Dashboard */}
-          <Navbar />
-
-          {/* Dynamic Page Content (Replaces React Router <Outlet />) */}
-          <main className="flex-1 w-full pt-10">
-            {children}
-          </main>
-
-          <Footer />
-        </>
+    <div className="min-h-screen bg-slate-50 flex flex-col relative">
+      {/* Overlay spinner without unmounting {children} */}
+      {isLoading && (
+        <div className="fixed inset-0 z-50 bg-slate-50 flex items-center justify-center">
+          <LogoSpinner message="Fetching..." />
+        </div>
       )}
+
+      <Navbar />
+
+      <main className="flex-1 w-full pt-10">
+        {children}
+      </main>
+
+      <Footer />
     </div>
   );
 }

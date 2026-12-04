@@ -5,6 +5,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
+import { logout } from '@/helpers/auth';
 
 interface SidebarItem {
   name: string;
@@ -92,10 +93,20 @@ function TeacherLayoutContent({ children }: TeacherLayoutProps) {
     return () => window.removeEventListener('storage', syncLayoutData);
   }, [pathname]);
 
-  const handleLogout = () => {
-    localStorage.removeItem(SESSION_STORAGE_KEY);
-    setIsOpen(false);
-    router.push('/');
+  // const handleLogout = () => {
+  //   localStorage.removeItem(SESSION_STORAGE_KEY);
+  //   setIsOpen(false);
+  //   router.push('/');
+  // };
+
+  
+  const handleLogout = (e: React.MouseEvent<HTMLButtonElement>): void => {
+    e.preventDefault();
+    if (window.confirm('Are you sure you want to logout?')) {
+      logout(setUser);
+      setIsOpen(false);
+      router.push('/');
+    }
   };
 
   const renderNavLinks = () => (

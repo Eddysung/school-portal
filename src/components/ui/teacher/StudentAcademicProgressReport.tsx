@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import Image from 'next/image';
+import { useParams, useRouter } from 'next/navigation';
+import { useAuth } from '@/context/AuthContext';
 
 // --- TypeScript Interfaces ---
 export interface AcademicSubjectRow {
@@ -39,11 +41,34 @@ export interface StudentProgressReportFormData {
   signatureDate: string;
 }
 
-export interface StudentAcademicProgressReportProps {
-  studentName?: string;
-  studentId?: string;
-  gradeClass?: string;
+interface StoredStudentUser {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  dateOfBirth: string;
+  studentId: string;
+  grade: string;
+  gender: string;
+  joinedDate: string;
+  guardianName: string;
+  guardianEmail: string;
+  guardianPhone: string;
+  status: string;
 }
+
+interface StoredSchoolClass {
+  id: string;
+  class_name: string;
+  section: string;
+  academic_year: string;
+  class_teacher: string;
+}
+
+// --- Storage Keys matching TeacherStudentRoster ---
+const REPORT_STORAGE_KEY_PREFIX = 'student_academic_progress_report_v1';
+const STUDENT_STORAGE_KEY = '@student_v1_data';
+const CLASS_STORAGE_KEY = '@class_v1_data';
 
 // --- Grade & Rating Presets ---
 const GRADE_POINTS: Record<string, number> = {
@@ -85,18 +110,19 @@ const getLetterFromGpa = (gpa: number): string => {
   return 'F';
 };
 
-const STORAGE_KEY_PREFIX = 'student_academic_progress_report_v1';
-
 const createInitialReportState = (
-  studentName: string,
-  studentId: string,
-  gradeClass: string
+  studentName = '',
+  studentId = '',
+  gradeClass = '',
+  section = '',
+  academicYear = '',
+  parentGuardian = ''
 ): StudentProgressReportFormData => ({
   studentName,
   studentId,
   gradeClass,
-  section: '',
-  academicYear: '',
+  section,
+  academicYear,
   reportDate: '',
   workingDays: '',
   daysPresent: '',
@@ -117,54 +143,132 @@ const createInitialReportState = (
   teacherComments: '',
   parentComments: '',
   classTeacher: '',
-  parentGuardian: '',
+  parentGuardian,
   signatureDate: '',
 });
 
-export default function StudentAcademicProgressReport({
-  studentName = 'Amina Bello',
-  studentId = 'STU-9402',
-  gradeClass = '11th - B',
-}: StudentAcademicProgressReportProps) {
-  const storageKey = `${STORAGE_KEY_PREFIX}_${studentId}`;
+export default function StudentAcademicProgressReport() {
+  const params = useParams<{ id: string }>();
+  const router = useRouter();
+  const { users, authInitialized } = useAuth();
+
+  // Extract [id] from dynamic route /[id]
+  const urlId = Array.isArray(params?.id)
+    ? decodeURIComponent(params.id[0])
+    : params?.id
+    ? decodeURIComponent(params.id)
+    : '';
+
+  const isStudent = users?.type === 'student';
+  const isReadOnly = isStudent;
+  const lookupId = urlId || (isStudent ? String(users.id ?? users.studentId) : '');
+  const reportStorageKey = `${REPORT_STORAGE_KEY_PREFIX}_${lookupId}`;
+
   const [formData, setFormData] = useState<StudentProgressReportFormData>(() =>
-    createInitialReportState(studentName, studentId, gradeClass)
+    createInitialReportState('', lookupId)
   );
   const [isHydrated, setIsHydrated] = useState(false);
+  const [studentNotFound, setStudentNotFound] = useState(false);
 
-  // Load saved form data for the active student when props change
+  // 1. Query @student_v1_data & @class_v1_data from localStorage and populate form
   useEffect(() => {
+    if (!authInitialized || !lookupId) return;
+
     setIsHydrated(false);
+
     try {
-      const savedData = localStorage.getItem(storageKey);
-      if (savedData) {
-        const parsed: StudentProgressReportFormData = JSON.parse(savedData);
+      const storedStudentsRaw = localStorage.getItem(STUDENT_STORAGE_KEY);
+      const parsedStudents: StoredStudentUser[] = storedStudentsRaw
+        ? JSON.parse(storedStudentsRaw)
+        : [];
+      const studentList = Array.isArray(parsedStudents) ? parsedStudents : [];
+
+      const matchedStudent = studentList.find(
+        (s) => s.id === lookupId || s.studentId === lookupId
+      );
+
+      const storedClassesRaw = localStorage.getItem(CLASS_STORAGE_KEY);
+      const parsedClasses: StoredSchoolClass[] = storedClassesRaw
+        ? JSON.parse(storedClassesRaw)
+        : [];
+      const classList = Array.isArray(parsedClasses) ? parsedClasses : [];
+
+      const matchedClass = matchedStudent
+        ? classList.find((c) => c.id === matchedStudent.grade)
+        : undefined;
+
+      setStudentNotFound(!matchedStudent);
+
+      const resolvedName = matchedStudent
+        ? `${matchedStudent.firstName} ${matchedStudent.lastName}`.trim()
+        : '';
+      const resolvedDisplayId =
+        matchedStudent?.studentId || matchedStudent?.id || lookupId;
+      const resolvedGrade =
+        matchedClass?.class_name || matchedStudent?.grade || '';
+      const resolvedSection = matchedClass?.section || '';
+      const resolvedAcademicYear = matchedClass?.academic_year || '';
+      const resolvedGuardian = matchedStudent?.guardianName || '';
+
+      const baseState = createInitialReportState(
+        resolvedName,
+        resolvedDisplayId,
+        resolvedGrade,
+        resolvedSection,
+        resolvedAcademicYear,
+        resolvedGuardian
+      );
+
+      const savedReportRaw = localStorage.getItem(reportStorageKey);
+      if (savedReportRaw) {
+        const savedReport: Partial<StudentProgressReportFormData> =
+          JSON.parse(savedReportRaw);
+
         setFormData({
-          ...parsed,
-          studentName,
-          studentId,
-          gradeClass,
+          ...baseState,
+          ...savedReport,
+          studentName: resolvedName || savedReport.studentName || '',
+          studentId: resolvedDisplayId,
+          gradeClass: resolvedGrade || savedReport.gradeClass || '',
+          section: savedReport.section || resolvedSection,
+          academicYear: savedReport.academicYear || resolvedAcademicYear,
+          parentGuardian: savedReport.parentGuardian || resolvedGuardian,
         });
       } else {
-        setFormData(createInitialReportState(studentName, studentId, gradeClass));
+        setFormData(baseState);
       }
     } catch (error) {
-      console.error('Failed to load report from localStorage:', error);
-      setFormData(createInitialReportState(studentName, studentId, gradeClass));
+      console.error('Failed to load student details from localStorage:', error);
+      setFormData(createInitialReportState('', lookupId));
     } finally {
       setIsHydrated(true);
     }
-  }, [studentName, studentId, gradeClass, storageKey]);
+  }, [authInitialized, lookupId, reportStorageKey]);
 
-  // Auto-save changes to localStorage scoped to the active student
+  // 2. Auto-save report changes to localStorage
   useEffect(() => {
-    if (!isHydrated) return;
+    if (!isHydrated || isReadOnly || !lookupId) return;
     try {
-      localStorage.setItem(storageKey, JSON.stringify(formData));
+      localStorage.setItem(reportStorageKey, JSON.stringify(formData));
     } catch (error) {
       console.error('Failed to save report to localStorage:', error);
     }
-  }, [formData, isHydrated, storageKey]);
+  }, [formData, isHydrated, isReadOnly, lookupId, reportStorageKey]);
+
+  // 3. Auto-fill Class Teacher signature from logged-in teacher in AuthContext
+  useEffect(() => {
+    if (
+      authInitialized &&
+      users?.type === 'teacher' &&
+      isHydrated &&
+      !formData.classTeacher
+    ) {
+      setFormData((prev) => ({
+        ...prev,
+        classTeacher: `${users.firstName} ${users.lastName}`,
+      }));
+    }
+  }, [authInitialized, users, isHydrated, formData.classTeacher]);
 
   // --- Automatic GPA & Average Grade Calculation ---
   const academicSummary = useMemo(() => {
@@ -196,18 +300,43 @@ export default function StudentAcademicProgressReport({
     };
   }, [formData.subjects]);
 
+  const handleSaveAndBack = () => {
+    if (!lookupId) return;
+
+    try {
+      localStorage.setItem(reportStorageKey, JSON.stringify(formData));
+    } catch (error) {
+      console.error('Failed to save report to localStorage:', error);
+      alert('Unable to save the report. Please check your browser storage settings.');
+      return;
+    }
+
+    router.push('/teacher/students');
+  };
+
   const handleResetForm = () => {
     if (
       window.confirm(
-        `Are you sure you want to clear all fields and reset the report for ${studentName}?`
+        `Are you sure you want to clear all fields and reset the report for ${
+          formData.studentName || lookupId
+        }?`
       )
     ) {
-      setFormData(createInitialReportState(studentName, studentId, gradeClass));
       try {
-        localStorage.removeItem(storageKey);
+        localStorage.removeItem(reportStorageKey);
       } catch (error) {
         console.error('Failed to remove report from localStorage:', error);
       }
+      setFormData((prev) =>
+        createInitialReportState(
+          prev.studentName,
+          prev.studentId,
+          prev.gradeClass,
+          prev.section,
+          prev.academicYear,
+          prev.parentGuardian
+        )
+      );
     }
   };
 
@@ -310,14 +439,39 @@ export default function StudentAcademicProgressReport({
     window.print();
   };
 
+  if (!authInitialized) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gray-100">
+        <p className="text-sm font-semibold text-slate-600">Loading report...</p>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col min-h-screen bg-gray-100 p-4 sm:p-8 justify-center items-center font-sans print:bg-white print:p-0">
+      {isHydrated && studentNotFound && (
+        <div className="w-full max-w-4xl mb-3 px-4 py-2 bg-amber-50 border border-amber-300 text-amber-800 rounded text-xs font-medium print:hidden">
+          Student with ID &ldquo;{lookupId}&rdquo; was not found in{' '}
+          <code>@student_v1_data</code>. You can still enter details manually below.
+        </div>
+      )}
+
       {/* Top Action Bar (Hidden when printing) */}
-      <div className="flex flex-row items-center mb-3 print:hidden">
+      <div className="flex flex-wrap items-center gap-2 mb-3 print:hidden">
+        {!isReadOnly && (
+          <button
+            type="button"
+            onClick={handleSaveAndBack}
+            className="flex items-center gap-1.5 px-4 py-2.5 bg-[#006699] hover:bg-[#004466] text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
+          >
+            <span>Save &amp; Back to Directory</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={handlePrint}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer mr-2"
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
         >
           <Image
             src="/images/download.png"
@@ -328,13 +482,16 @@ export default function StudentAcademicProgressReport({
           />
           <span>Download/Print Report</span>
         </button>
-        <button
-          type="button"
-          onClick={handleResetForm}
-          className="flex items-center gap-1.5 px-3 py-2.5 bg-white border border-red-200 text-red-600 hover:bg-red-50 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
-        >
-          <span>Reset Form</span>
-        </button>
+
+        {!isReadOnly && (
+          <button
+            type="button"
+            onClick={handleResetForm}
+            className="flex items-center gap-1.5 px-3 py-2.5 bg-white border border-red-200 text-red-600 hover:bg-red-50 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
+          >
+            <span>Reset Form</span>
+          </button>
+        )}
       </div>
 
       {/* Main Report Container */}
@@ -387,7 +544,7 @@ export default function StudentAcademicProgressReport({
         </div>
 
         {/* Form Body Wrap */}
-        <div className="px-6 space-y-6">
+        <fieldset disabled={isReadOnly} className="px-6 space-y-6">
           {/* 1. Student Information */}
           <section className="bg-white rounded-md p-4 shadow-xs border border-cyan-100">
             <h3 className="text-sm font-bold uppercase tracking-wider text-[#004466] border-b border-cyan-100 pb-1.5 mb-3">
@@ -395,28 +552,54 @@ export default function StudentAcademicProgressReport({
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
               <div>
-                <label className="block font-semibold text-slate-600 mb-1">
+                <label
+                  htmlFor="studentName"
+                  className="block font-semibold text-slate-600 mb-1"
+                >
                   Student Name:
                 </label>
-                <div className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded font-bold text-slate-800">
-                  {formData.studentName}
-                </div>
+                <input
+                  id="studentName"
+                  type="text"
+                  name="studentName"
+                  value={formData.studentName}
+                  onChange={handleInputChange}
+                  readOnly={!studentNotFound}
+                  className={`w-full px-2.5 py-1.5 border rounded font-bold text-slate-800 ${
+                    !studentNotFound
+                      ? 'bg-slate-50 border-slate-200'
+                      : 'border-slate-300 focus:outline-none focus:border-[#006699]'
+                  }`}
+                />
               </div>
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">
                   Student ID / Roll No.:
                 </label>
                 <div className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded font-bold text-slate-800">
-                  {formData.studentId}
+                  {formData.studentId || '—'}
                 </div>
               </div>
               <div>
-                <label className="block font-semibold text-slate-600 mb-1">
+                <label
+                  htmlFor="gradeClass"
+                  className="block font-semibold text-slate-600 mb-1"
+                >
                   Grade / Class / Program:
                 </label>
-                <div className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded font-bold text-slate-800">
-                  {formData.gradeClass}
-                </div>
+                <input
+                  id="gradeClass"
+                  type="text"
+                  name="gradeClass"
+                  value={formData.gradeClass}
+                  onChange={handleInputChange}
+                  readOnly={!studentNotFound}
+                  className={`w-full px-2.5 py-1.5 border rounded font-bold text-slate-800 ${
+                    !studentNotFound
+                      ? 'bg-slate-50 border-slate-200'
+                      : 'border-slate-300 focus:outline-none focus:border-[#006699]'
+                  }`}
+                />
               </div>
               <div>
                 <label
@@ -556,13 +739,15 @@ export default function StudentAcademicProgressReport({
               <h3 className="text-sm font-bold uppercase tracking-wider text-[#004466]">
                 Academic Performance Overview
               </h3>
-              <button
-                type="button"
-                onClick={handleAddSubject}
-                className="px-2.5 py-1 bg-[#006699] hover:bg-[#004466] text-white text-xs font-semibold rounded transition cursor-pointer print:hidden"
-              >
-                + Add Row
-              </button>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  onClick={handleAddSubject}
+                  className="px-2.5 py-1 bg-[#006699] hover:bg-[#004466] text-white text-xs font-semibold rounded transition cursor-pointer print:hidden"
+                >
+                  + Add Row
+                </button>
+              )}
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left border-collapse">
@@ -580,7 +765,9 @@ export default function StudentAcademicProgressReport({
                     <th className="p-2 border border-cyan-700">
                       Teacher Comments
                     </th>
-                    <th className="p-2 border border-cyan-700 w-8 print:hidden"></th>
+                    {!isReadOnly && (
+                      <th className="p-2 border border-cyan-700 w-8 print:hidden"></th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -650,18 +837,20 @@ export default function StudentAcademicProgressReport({
                           className="w-full px-2 py-1 border border-transparent focus:border-slate-300 rounded focus:outline-none bg-transparent"
                         />
                       </td>
-                      <td className="p-1.5 border border-slate-200 text-center print:hidden">
-                        {formData.subjects.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveSubject(row.id)}
-                            aria-label="Remove subject row"
-                            className="text-red-500 hover:text-red-700 font-bold px-1.5 py-0.5 rounded cursor-pointer"
-                          >
-                            &times;
-                          </button>
-                        )}
-                      </td>
+                      {!isReadOnly && (
+                        <td className="p-1.5 border border-slate-200 text-center print:hidden">
+                          {formData.subjects.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveSubject(row.id)}
+                              aria-label="Remove subject row"
+                              className="text-red-500 hover:text-red-700 font-bold px-1.5 py-0.5 rounded cursor-pointer"
+                            >
+                              &times;
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -711,13 +900,15 @@ export default function StudentAcademicProgressReport({
               <h3 className="text-sm font-bold uppercase tracking-wider text-[#004466]">
                 Skills &amp; Competencies Assessment
               </h3>
-              <button
-                type="button"
-                onClick={handleAddSkill}
-                className="px-2.5 py-1 bg-[#006699] hover:bg-[#004466] text-white text-xs font-semibold rounded transition cursor-pointer print:hidden"
-              >
-                + Add Row
-              </button>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  onClick={handleAddSkill}
+                  className="px-2.5 py-1 bg-[#006699] hover:bg-[#004466] text-white text-xs font-semibold rounded transition cursor-pointer print:hidden"
+                >
+                  + Add Row
+                </button>
+              )}
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left border-collapse">
@@ -728,7 +919,9 @@ export default function StudentAcademicProgressReport({
                     </th>
                     <th className="p-2 border border-cyan-700 w-1/4">Rating</th>
                     <th className="p-2 border border-cyan-700">Remarks</th>
-                    <th className="p-2 border border-cyan-700 w-8 print:hidden"></th>
+                    {!isReadOnly && (
+                      <th className="p-2 border border-cyan-700 w-8 print:hidden"></th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -773,18 +966,20 @@ export default function StudentAcademicProgressReport({
                           className="w-full px-2 py-1 border border-transparent focus:border-slate-300 rounded focus:outline-none bg-transparent"
                         />
                       </td>
-                      <td className="p-1.5 border border-slate-200 text-center print:hidden">
-                        {formData.skills.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveSkill(row.id)}
-                            aria-label="Remove skill row"
-                            className="text-red-500 hover:text-red-700 font-bold px-1.5 py-0.5 rounded cursor-pointer"
-                          >
-                            &times;
-                          </button>
-                        )}
-                      </td>
+                      {!isReadOnly && (
+                        <td className="p-1.5 border border-slate-200 text-center print:hidden">
+                          {formData.skills.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveSkill(row.id)}
+                              aria-label="Remove skill row"
+                              className="text-red-500 hover:text-red-700 font-bold px-1.5 py-0.5 rounded cursor-pointer"
+                            >
+                              &times;
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -886,7 +1081,7 @@ export default function StudentAcademicProgressReport({
               </label>
             </div>
           </section>
-        </div>
+        </fieldset>
 
         {/* Bottom Decorative Bars */}
         <div className="absolute bottom-0 right-0 left-0 h-4 flex justify-between pointer-events-none">

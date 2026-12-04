@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 
@@ -43,19 +43,13 @@ export default function StudentSubjectsRoster(): React.JSX.Element {
   const [user, setUser] = useState<PortalUser | null>(null);
 
   const [classes, setClasses] = useState<ClassItem[]>([]);
-  const [students, setStudents] = useState<unknown[]>([]);
   const [classSubject, setClassSubject] = useState<ClassSubjectItem[]>([]);
-  const [teachers, setTeachers] = useState<unknown[]>([]);
   const [subjects, setSubjects] = useState<SubjectItem[]>([]);
-  const [assignments, setAssignment] = useState<unknown[]>([]);
-  const [statusFilter, setStatusFilter] = useState<string>('All');
 
   // Filtering / Search States
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
-
   const [selectedGrade, setSelectedGrade] = useState<string>('All');
-  const [selectedStatus, setSelectedStatus] = useState<string>('All');
 
   const [formData, setFormData] = useState<ClassItem>({
     id: '',
@@ -69,76 +63,90 @@ export default function StudentSubjectsRoster(): React.JSX.Element {
   useEffect(() => {
     setIsLoading(true);
 
-    const savedUserRaw = localStorage.getItem('portal_user');
-    const parsedUser: PortalUser | null = savedUserRaw
-      ? JSON.parse(savedUserRaw)
-      : null;
-    setUser(parsedUser);
+    try {
+      const savedUserRaw = localStorage.getItem('portal_user');
+      const parsedUser: PortalUser | null = savedUserRaw
+        ? JSON.parse(savedUserRaw)
+        : null;
+      setUser(parsedUser);
 
-    const storedSubjects = localStorage.getItem(STORAGE_KEY);
-    const storedClasses = localStorage.getItem(CLASS_STORAGE_KEY);
-    const storedSubjectClasses = localStorage.getItem(CLASS_SUBJECT_STORAGE_KEY);
+      const storedSubjects = localStorage.getItem(STORAGE_KEY);
+      const storedClasses = localStorage.getItem(CLASS_STORAGE_KEY);
+      const storedSubjectClasses = localStorage.getItem(CLASS_SUBJECT_STORAGE_KEY);
 
-    if (storedClasses) {
-      const parsedClasses: ClassItem[] = JSON.parse(storedClasses);
-      setClasses(parsedClasses);
+      if (storedClasses) {
+        const parsedClasses: ClassItem[] = JSON.parse(storedClasses);
+        setClasses(parsedClasses);
 
-      if (parsedUser) {
-        const targetClass = parsedClasses.find((u) => u.id === parsedUser.grade);
+        if (parsedUser) {
+          const targetClass = parsedClasses.find((u) => u.id === parsedUser.grade);
 
-        if (targetClass) {
-          setFormData({
-            id: targetClass.id,
-            class_name: targetClass.class_name,
-            section: targetClass.section,
-            academic_year: targetClass.academic_year,
-            class_teacher: targetClass.class_teacher,
-          });
-          setSelectedGrade(targetClass.id);
-        } else {
-          alert('Class not found!');
+          if (targetClass) {
+            setFormData({
+              id: targetClass.id,
+              class_name: targetClass.class_name,
+              section: targetClass.section,
+              academic_year: targetClass.academic_year,
+              class_teacher: targetClass.class_teacher,
+            });
+            setSelectedGrade(targetClass.id);
+          } else {
+            alert('Class not found!');
+          }
         }
       }
-    }
 
-    if (storedSubjects) {
-      setSubjects(JSON.parse(storedSubjects));
-    }
+      if (storedSubjects) {
+        const parsedSubjects: SubjectItem[] = JSON.parse(storedSubjects);
+        // Deduplicate subjects by `id` so duplicate records in @subject_v1_data never cause key collisions
+        const uniqueSubjects = Array.from(
+          new Map(
+            (Array.isArray(parsedSubjects) ? parsedSubjects : []).map((sub) => [
+              String(sub.id).trim(),
+              sub,
+            ])
+          ).values()
+        );
+        setSubjects(uniqueSubjects);
+      }
 
-    if (storedSubjectClasses) {
-      setClassSubject(JSON.parse(storedSubjectClasses));
+      if (storedSubjectClasses) {
+        setClassSubject(JSON.parse(storedSubjectClasses));
+      }
+    } catch (error) {
+      console.error('Failed to load student subjects data:', error);
+    } finally {
+      setIsLoading(false);
     }
-
-    setIsLoading(false);
   }, []);
 
-  const filteredClassSubjects = (classSubject || []).filter((cl) => {
-    const classId = String(cl?.class_id || '').toLowerCase();
-    const searchId = String(user?.grade || '').toLowerCase();
-    return classId.includes(searchId);
-  });
+  const matchingSubjects = useMemo(() => {
+    const userClassId = String(user?.grade || '').trim().toLowerCase();
+    if (!userClassId) return [];
 
-  // Extract unique subject IDs
-  const filteredSubjectIds = new Set(
-    filteredClassSubjects
-      .map((cl) => String(cl?.subject_id || '').trim())
-      .filter(Boolean)
-  );
+    // Use exact class_id matching instead of .includes()
+    const enrolledSubjectIds = new Set(
+      (classSubject || [])
+        .filter((cl) => String(cl?.class_id || '').trim().toLowerCase() === userClassId)
+        .map((cl) => String(cl?.subject_id || '').trim())
+        .filter(Boolean)
+    );
 
-  // Filter subjects by enrolled class & search input
-  const matchingSubjects = (subjects || []).filter((subject) => {
-    const subjectId = String(subject?.id || '').trim();
-    const matchesClass = filteredSubjectIds.has(subjectId);
+    const query = searchTerm.trim().toLowerCase();
 
-    const query = searchTerm.toLowerCase();
-    const matchesSearch =
-      !query ||
-      (subject.subject_name || '').toLowerCase().includes(query) ||
-      (subject.subject_code || '').toLowerCase().includes(query) ||
-      (subject.description || '').toLowerCase().includes(query);
+    return (subjects || []).filter((subject) => {
+      const subjectId = String(subject?.id || '').trim();
+      const matchesClass = enrolledSubjectIds.has(subjectId);
 
-    return matchesClass && matchesSearch;
-  });
+      const matchesSearch =
+        !query ||
+        (subject.subject_name || '').toLowerCase().includes(query) ||
+        (subject.subject_code || '').toLowerCase().includes(query) ||
+        (subject.description || '').toLowerCase().includes(query);
+
+      return matchesClass && matchesSearch;
+    });
+  }, [classSubject, subjects, user?.grade, searchTerm]);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 font-sans antialiased p-4 md:p-6">
@@ -148,12 +156,16 @@ export default function StudentSubjectsRoster(): React.JSX.Element {
           <h1 className="text-2xl font-black text-slate-900 tracking-tight">
             Subjects Roster Directory
           </h1>
+          {formData.class_name && (
+            <p className="text-xs font-semibold text-slate-500 mt-0.5">
+              {formData.class_name} {formData.section ? `• ${formData.section}` : ''}
+            </p>
+          )}
         </div>
       </div>
 
       {/* FILTER & CONTROL PANEL TOOLBAR */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 mb-6 shadow-xs flex flex-col md:flex-row items-center justify-between gap-4">
-        {/* Search Input Field Layout */}
         <div className="relative w-full md:w-80">
           <Image
             className="w-4 h-4 absolute left-3 top-2.5 text-slate-400"
@@ -187,7 +199,13 @@ export default function StudentSubjectsRoster(): React.JSX.Element {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50 font-medium">
-              {matchingSubjects.length === 0 ? (
+              {isLoading ? (
+                <tr>
+                  <td colSpan={4} className="py-12 text-center text-slate-400">
+                    Loading subjects...
+                  </td>
+                </tr>
+              ) : matchingSubjects.length === 0 ? (
                 <tr>
                   <td
                     colSpan={4}
@@ -204,74 +222,75 @@ export default function StudentSubjectsRoster(): React.JSX.Element {
                   </td>
                 </tr>
               ) : (
-                matchingSubjects.map((subject) => (
-                  <tr key={subject.id} className="hover:bg-slate-50/40 transition">
-                    {/* Subject Name */}
-                    <td className="py-3 pl-4 font-bold text-slate-900 flex items-center gap-2.5">
-                      <span className="truncate">{subject.subject_name}</span>
-                    </td>
+                matchingSubjects.map((subject, index) => {
+                  const rowKey = `${subject.id}-${index}`;
+                  return (
+                    <tr key={rowKey} className="hover:bg-slate-50/40 transition">
+                      {/* Subject Name */}
+                      <td className="py-3 pl-4 font-bold text-slate-900 flex items-center gap-2.5">
+                        <span className="truncate">{subject.subject_name}</span>
+                      </td>
 
-                    {/* Subject Code */}
-                    <td className="py-3 font-mono font-bold text-slate-500">
-                      {subject.subject_code}
-                    </td>
+                      {/* Subject Code */}
+                      <td className="py-3 font-mono font-bold text-slate-500">
+                        {subject.subject_code}
+                      </td>
 
-                    {/* Description */}
-                    <td className="py-3 text-slate-600 font-normal">
-                      {subject.description}
-                    </td>
+                      {/* Description */}
+                      <td className="py-3 text-slate-600 font-normal">
+                        {subject.description}
+                      </td>
 
-                    {/* Action Options Dropdown */}
-                    <td className="py-3 text-center pr-4 relative">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setActiveMenuId(
-                            activeMenuId === subject.id ? null : subject.id
-                          )
-                        }
-                        className="p-1 hover:bg-slate-100 rounded text-slate-400 hover:text-slate-700 transition cursor-pointer"
-                      >
-                        <Image
-                          className="w-8 h-8"
-                          src="/images/more-vertical.png"
-                          alt="More options"
-                          width={32}
-                          height={32}
-                        />
-                      </button>
+                      {/* Action Options Dropdown */}
+                      <td className="py-3 text-center pr-4 relative">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setActiveMenuId(activeMenuId === rowKey ? null : rowKey)
+                          }
+                          className="p-1 hover:bg-slate-100 rounded text-slate-400 hover:text-slate-700 transition cursor-pointer"
+                        >
+                          <Image
+                            className="w-8 h-8"
+                            src="/images/more-vertical.png"
+                            alt="More options"
+                            width={32}
+                            height={32}
+                          />
+                        </button>
 
-                      {/* Floating Action Menu Drawer */}
-                      {activeMenuId === subject.id && (
-                        <>
-                          <div
-                            className="fixed inset-0 z-10"
-                            onClick={() => setActiveMenuId(null)}
-                          ></div>
-                          <div className="absolute right-6 top-8 bg-white border border-slate-200 rounded-xl shadow-lg py-1 w-36 text-left z-20 animate-fade-in">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveMenuId(null);
-                                router.push(`/student/assignments/${subject?.id}`);
-                              }}
-                              className="w-full px-3 py-1.5 hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 font-semibold text-[13px] cursor-pointer"
-                            >
-                              <Image
-                                className="w-3 h-3"
-                                src="/images/eye.png"
-                                alt="View assignments"
-                                width={12}
-                                height={12}
-                              />{' '}
-                              View Assignments
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                        {/* Floating Action Menu Drawer */}
+                        {activeMenuId === rowKey && (
+                          <>
+                            <div
+                              className="fixed inset-0 z-10"
+                              onClick={() => setActiveMenuId(null)}
+                            ></div>
+                            <div className="absolute right-6 top-8 bg-white border border-slate-200 rounded-xl shadow-lg py-1 w-36 text-left z-20 animate-fade-in">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveMenuId(null);
+                                  router.push(`/student/assignments/${subject.id}`);
+                                }}
+                                className="w-full px-3 py-1.5 hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 font-semibold text-[13px] cursor-pointer"
+                              >
+                                <Image
+                                  className="w-3 h-3"
+                                  src="/images/eye.png"
+                                  alt="View assignments"
+                                  width={12}
+                                  height={12}
+                                />{' '}
+                                View Assignments
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

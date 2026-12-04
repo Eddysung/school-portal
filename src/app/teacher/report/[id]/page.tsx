@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import StudentAcademicProgressReport from '@/components/ui/teacher/StudentAcademicProgressReport';
+import StudentAcademicProgressReportView from '@/components/ui/teacher/StudentAcademicProgressReportView';
 import LogoSpinner from '@/components/ui/LogoSpinner';
 
 export default function ViewReport() {
@@ -22,7 +22,7 @@ export default function ViewReport() {
       {isLoading ? (
         <LogoSpinner message="Fetching..." />
       ) : (
-        <StudentAcademicProgressReport />
+        <StudentAcademicProgressReportView />
       )}
     </div>
   );
